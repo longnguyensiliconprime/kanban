@@ -15,5 +15,35 @@ services:
       interval: 2s
       timeout: 3s
       retries: 20
+
+  # Hàng đợi BullMQ (email, webhook) + Socket.IO adapter (pub/sub giữa nhiều instance).
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:56379:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  # Hộp thư giả cho môi trường local: SMTP 51025, giao diện web http://localhost:58025
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "127.0.0.1:51025:1025"
+      - "127.0.0.1:58025:8025"
+    environment:
+      MP_MAX_MESSAGES: 5000
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
 volumes:
   pgdata:
+  redisdata:

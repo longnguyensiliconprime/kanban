@@ -26,3 +26,16 @@ export class UpdateProfileDto {
   @IsOptional() @Transform(trim) @IsString() @MinLength(1) @MaxLength(80) name?: string;
   @IsOptional() @IsIn(['vi', 'en']) locale?: 'vi' | 'en';
 }
+
+export class EmailDto {
+  @Transform(normEmail) @IsEmail() @MaxLength(254) email: string;
+}
+
+export class TokenDto {
+  @IsString() @MinLength(20) @MaxLength(100) token: string;
+}
+
+export class ResetPasswordDto {
+  @IsString() @MinLength(20) @MaxLength(100) token: string;
+  @IsString() @MinLength(8) @MaxLength(128) password: string;
+}

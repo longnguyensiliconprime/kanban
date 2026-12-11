@@ -6,10 +6,13 @@ import { arrayMove, horizontalListSortingStrategy, SortableContext, sortableKeyb
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useParams, useSearchParams } from 'react-router';
-import { ErrorBox, PageLoader } from '../components/ui';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { useToast } from '../components/toast';
+import { Avatar, ErrorBox, PageLoader } from '../components/ui';
 import { post } from '../lib/api';
+import { useAuth } from '../lib/auth';
 import { qk, useBoard } from '../lib/queries';
+import { ConnState, PresenceUser, useBoardRealtime } from '../lib/realtime';
 import type { Column } from '../lib/types';
 import { ArchivedCardsModal } from './ArchivedCardsModal';
 import { BoardColumn } from './BoardColumn';
@@ -41,11 +44,28 @@ export function BoardPage() {
 
   useEffect(() => { if (q.data && !activeId) setCols(q.data.columns); }, [q.data, activeId]);
 
+  const toast = useToast();
+  const nav = useNavigate();
+  const { user: me } = useAuth();
+  const { presence, state } = useBoardRealtime(boardId, me?.id, {
+    onAccessLost: (deleted) => {
+      toast({ tone: 'warning', title: t(deleted ? 'realtime.boardDeleted' : 'realtime.accessLost') });
+      nav(q.data ? `/w/${q.data.workspaceId}` : '/');
+    },
+  });
+
   const refresh = () => qc.invalidateQueries({ queryKey: qk.board(boardId) });
   const onError = (e: unknown) => { setError(e); refresh(); };
   const moveCard = useMutation({
-    mutationFn: (v: { cardId: string; columnId: string; index: number }) => post(`/cards/${v.cardId}/move`, { columnId: v.columnId, index: v.index }),
-    onSuccess: () => setError(null), onError, onSettled: refresh,
+    mutationFn: (v: { cardId: string; columnId: string; index: number; baseVersion?: number }) =>
+      post<{ overwrote?: { field: string; user: { name: string } }[] }>(`/cards/${v.cardId}/move`, { columnId: v.columnId, index: v.index, baseVersion: v.baseVersion }),
+    onSuccess: (r) => {
+      setError(null);
+      if (r?.overwrote?.length) {
+        toast({ title: t('realtime.youOverwrote', { names: [...new Set(r.overwrote.map((o) => o.user.name))].join(', '), fields: t('realtime.fields.position') }) });
+      }
+    },
+    onError, onSettled: refresh,
   });
   const reorder = useMutation({
     mutationFn: (columnIds: string[]) => post(`/boards/${boardId}/columns/reorder`, { columnIds }),
@@ -136,7 +156,8 @@ export function BoardPage() {
     const index = cards.findIndex((k) => k.id === cardId);
     const origCol = colOfCard(server, a)!;
     const origIdx = origCol.cards.findIndex((k) => k.id === cardId);
-    if (origCol.id !== col.id || origIdx !== index) moveCard.mutate({ cardId, columnId: col.id, index });
+    const baseVersion = origCol.cards[origIdx]?.version;
+    if (origCol.id !== col.id || origIdx !== index) moveCard.mutate({ cardId, columnId: col.id, index, baseVersion });
   };
 
   if (q.isLoading) return <PageLoader />;
@@ -152,7 +173,10 @@ export function BoardPage() {
         <Link to={`/w/${board.workspaceId}`} className="btn-ghost px-2 text-sm" aria-label={t('common.back')}>←</Link>
         <h1 className="min-w-0 truncate text-lg font-semibold">{board.name}</h1>
         <span className="text-xs text-slate-500">{board.visibility === 'PRIVATE' ? `🔒 ${t('boards.PRIVATE')}` : `👥 ${t('boards.WORKSPACE')}`}</span>
-        <div className="ml-auto flex gap-1">
+        <div className="ml-auto flex items-center gap-2">
+          <Presence users={presence} state={state} />
+        </div>
+        <div className="flex gap-1">
           <button className="btn-ghost text-sm" onClick={() => setArchivedOpen(true)}>🗄 <span className="hidden sm:inline">{t('boards.archivedCards')}</span></button>
           {canManage && <button className="btn-ghost text-sm" onClick={() => setSettingsOpen(true)}>⚙ <span className="hidden sm:inline">{t('boards.settings')}</span></button>}
         </div>
@@ -188,6 +212,31 @@ export function BoardPage() {
       {openCardId && <CardModal cardId={openCardId} board={board} onClose={() => openCard(null)} />}
       <BoardSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} board={board} />
       <ArchivedCardsModal open={archivedOpen} onClose={() => setArchivedOpen(false)} boardId={board.id} onOpen={(id) => { setArchivedOpen(false); openCard(id); }} />
+    </div>
+  );
+}
+
+const STATE_DOT: Record<ConnState, string> = {
+  online: 'bg-emerald-500', connecting: 'bg-slate-400', reconnecting: 'bg-amber-500 animate-pulse', offline: 'bg-red-500',
+};
+
+/** Ai đang xem board + trạng thái kết nối real-time. */
+function Presence({ users, state }: { users: PresenceUser[]; state: ConnState }) {
+  const { t } = useTranslation();
+  const { user } = useAuth();
+  const others = users.filter((u) => u.id !== user?.id);
+  return (
+    <div className="flex items-center gap-2" data-testid="presence">
+      {others.length > 0 && (
+        <div className="flex items-center -space-x-1.5" title={`${t('realtime.viewing')}: ${others.map((u) => u.name).join(', ')}`}>
+          {others.slice(0, 5).map((u) => <span key={u.id} className="rounded-full ring-2 ring-white" data-testid="presence-user"><Avatar name={u.name} size="sm" /></span>)}
+          {others.length > 5 && <span className="pl-2 text-xs text-slate-500">+{others.length - 5}</span>}
+        </div>
+      )}
+      <span className="flex items-center gap-1.5 text-xs text-slate-500" role="status" data-state={state}>
+        <span className={`h-2 w-2 rounded-full ${STATE_DOT[state]}`} />
+        <span className={state === 'online' ? 'hidden lg:inline' : ''}>{t(`realtime.${state === 'online' ? 'online' : state}`)}</span>
+      </span>
     </div>
   );
 }

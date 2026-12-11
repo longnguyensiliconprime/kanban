@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { Ctx, ReqCtx } from '../common/request-context';
+import { Ctx, ReqCtx, RequireVerifiedEmail, SessionOnly } from '../common/request-context';
 import {
   ChangeRoleDto,
   CreateWorkspaceDto,
@@ -21,6 +21,7 @@ export class WorkspacesController {
     return this.ws.list(ctx.user.id);
   }
 
+  @RequireVerifiedEmail()
   @Post()
   create(@ReqCtx() ctx: Ctx, @Body() dto: CreateWorkspaceDto) {
     return this.ws.create(ctx, dto);
@@ -37,6 +38,7 @@ export class WorkspacesController {
   }
 
   @HttpCode(204)
+  @SessionOnly()
   @Delete(':id')
   remove(@ReqCtx() ctx: Ctx, @Param('id', ParseUUIDPipe) id: string, @Body() dto: DeleteWorkspaceDto) {
     return this.ws.remove(ctx, id, dto.confirmName);
@@ -74,6 +76,7 @@ export class WorkspacesController {
   }
 
   @HttpCode(204)
+  @SessionOnly()
   @Post(':id/transfer-ownership')
   transfer(@ReqCtx() ctx: Ctx, @Param('id', ParseUUIDPipe) id: string, @Body() dto: TransferOwnershipDto) {
     return this.ws.transferOwnership(ctx, id, dto.userId);

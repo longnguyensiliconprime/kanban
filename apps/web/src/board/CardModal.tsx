@@ -1,12 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { MarkdownEditor, SafeMarkdown } from '../components/SafeMarkdown';
+import { useToast } from '../components/toast';
 import { Avatar, ErrorBox, Modal, PageLoader, useConfirm } from '../components/ui';
 import { fmtDateTime } from '../i18n';
 import { del, get, patch, post } from '../lib/api';
+import { useAuth } from '../lib/auth';
 import { qk } from '../lib/queries';
+import { BoardEvent, getSocket, isOwnEcho } from '../lib/realtime';
 import type { Board, CardDetail, Comment, Priority } from '../lib/types';
+import { Attachments } from './Attachments';
 import { isOverdue, PRIORITY_STYLE } from './CardItem';
 
 const PRIORITIES: Priority[] = ['LOW', 'MEDIUM', 'HIGH', 'URGENT'];
@@ -18,20 +22,67 @@ export function CardModal({ cardId, board, onClose }: { cardId: string; board: B
   const { confirm, dialog } = useConfirm();
   const q = useQuery({ queryKey: qk.card(cardId), queryFn: () => get<CardDetail>(`/cards/${cardId}`) });
   const card = q.data;
+  const toast = useToast();
+  const { user: me } = useAuth();
   const [title, setTitle] = useState('');
   const [desc, setDesc] = useState('');
   const [editingDesc, setEditingDesc] = useState(false);
-  useEffect(() => { if (card) { setTitle(card.title); if (!editingDesc) setDesc(card.description); } }, [card, editingDesc]);
+  const titleFocused = useRef(false);
+  /** Người khác vừa sửa thẻ trong lúc mình đang soạn mô tả. */
+  const [remoteEdit, setRemoteEdit] = useState<string | null>(null);
+  // Không ghi đè nội dung đang gõ dở khi dữ liệu thẻ được làm mới từ real-time.
+  useEffect(() => {
+    if (!card) return;
+    if (!titleFocused.current) setTitle(card.title);
+    if (!editingDesc) setDesc(card.description);
+  }, [card, editingDesc]);
+  useEffect(() => { if (!editingDesc) setRemoteEdit(null); }, [editingDesc]);
+
+  const nameOf = (id: string | null) => board.assignableUsers.find((u) => u.id === id)?.name ?? t('realtime.someone');
+  useEffect(() => {
+    const s = getSocket();
+    const onEvent = (e: BoardEvent) => {
+      if (e.boardId !== board.id || isOwnEcho(e, me?.id)) return;
+      const id = e.data.card?.id;
+      if (id !== cardId) return;
+      if (e.type === 'card.deleted') {
+        toast({ tone: 'warning', title: t('realtime.cardDeleted', { name: nameOf(e.actorId) }) });
+        onClose();
+      } else if (e.type === 'card.updated' && e.data.changed?.includes('description')) {
+        setRemoteEdit(nameOf(e.actorId));
+      }
+    };
+    s.on('board:event', onEvent);
+    return () => { s.off('board:event', onEvent); };
+  });
+
+  /** Báo cho chính mình khi lần lưu này đã ghi đè thay đổi của người khác. */
+  const reportOverwrote = (r?: { overwrote?: { field: string; user: { name: string } }[] }) => {
+    if (!r?.overwrote?.length) return;
+    toast({
+      tone: 'info',
+      title: t('realtime.youOverwrote', {
+        names: [...new Set(r.overwrote.map((o) => o.user.name))].join(', '),
+        fields: r.overwrote.map((o) => t(`realtime.fields.${o.field}`, { defaultValue: o.field })).join(', '),
+      }),
+    });
+  };
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: qk.card(cardId) });
     qc.invalidateQueries({ queryKey: qk.board(board.id) });
     qc.invalidateQueries({ queryKey: qk.archivedCards(board.id) });
   };
-  const update = useMutation({ mutationFn: (body: Record<string, unknown>) => patch<CardDetail>(`/cards/${cardId}`, body), onSuccess: refresh });
+  // baseVersion = phiên bản mình đang nhìn → server phát hiện ghi đè (vẫn lưu, nhưng báo cho cả hai bên).
+  const update = useMutation({
+    mutationFn: (body: Record<string, unknown>) => patch<CardDetail>(`/cards/${cardId}`, { ...body, baseVersion: card?.version }),
+    onSuccess: (r) => { reportOverwrote(r); setRemoteEdit(null); refresh(); },
+  });
   const move = useMutation({
-    mutationFn: (columnId: string) => post(`/cards/${cardId}/move`, { columnId, index: board.columns.find((c) => c.id === columnId)?.cards.length ?? 0 }),
-    onSuccess: refresh,
+    mutationFn: (columnId: string) => post<{ overwrote?: [] }>(`/cards/${cardId}/move`, {
+      columnId, index: board.columns.find((c) => c.id === columnId)?.cards.length ?? 0, baseVersion: card?.version,
+    }),
+    onSuccess: (r) => { reportOverwrote(r); refresh(); },
   });
   const archive = useMutation({ mutationFn: (arch: boolean) => post(`/cards/${cardId}/${arch ? 'archive' : 'restore'}`), onSuccess: refresh });
   const remove = useMutation({ mutationFn: () => del(`/cards/${cardId}`), onSuccess: () => { refresh(); onClose(); } });
@@ -46,7 +97,8 @@ export function CardModal({ cardId, board, onClose }: { cardId: string; board: B
       card ? (editable ? (
         <input className="w-full rounded border border-transparent px-1 py-0.5 text-base font-semibold hover:border-slate-200 focus:border-indigo-400 focus:outline-none"
           value={title} maxLength={200} aria-label={t('cards.title')} onChange={(e) => setTitle(e.target.value)}
-          onBlur={() => { if (title.trim() && title !== card.title) update.mutate({ title }); else setTitle(card.title); }}
+          onFocus={() => { titleFocused.current = true; }}
+          onBlur={() => { titleFocused.current = false; if (title.trim() && title !== card.title) update.mutate({ title }); else setTitle(card.title); }}
           onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
       ) : <span className="break-words">{card.title}</span>) : t('common.loading')
     }>
@@ -62,6 +114,7 @@ export function CardModal({ cardId, board, onClose }: { cardId: string; board: B
               </div>
               {editingDesc ? (
                 <div>
+                  {remoteEdit && <div role="status" className="mb-2 rounded-md bg-amber-50 px-3 py-1.5 text-xs text-amber-800">{t('realtime.cardChangedWhileEditing', { name: remoteEdit })}</div>}
                   <MarkdownEditor value={desc} onChange={setDesc} rows={8}
                     labels={{ write: t('common.write'), preview: t('common.preview'), hint: t('common.markdownHint'), empty: t('cards.noDescription') }} />
                   <div className="mt-2 flex gap-2">
@@ -71,6 +124,7 @@ export function CardModal({ cardId, board, onClose }: { cardId: string; board: B
                 </div>
               ) : card.description.trim() ? <SafeMarkdown>{card.description}</SafeMarkdown> : <p className="text-sm text-slate-400">{t('cards.noDescription')}</p>}
             </section>
+            <Attachments card={card} workspaceId={board.workspaceId} onChange={refresh} />
             <Comments card={card} onChange={refresh} />
           </div>
 

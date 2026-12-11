@@ -3,15 +3,17 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { config } from '../common/config';
-import { AnonCtx, AnonReqCtx, Ctx, Public, ReqCtx } from '../common/request-context';
+import { AnonCtx, AnonReqCtx, Ctx, Public, ReqCtx, SessionOnly } from '../common/request-context';
 import { AuthResult, AuthService } from './auth.service';
-import { ChangePasswordDto, LoginDto, RegisterDto, UpdateProfileDto } from './dto/auth.dto';
+import { ChangePasswordDto, EmailDto, LoginDto, RegisterDto, ResetPasswordDto, TokenDto, UpdateProfileDto } from './dto/auth.dto';
 
 export const REFRESH_COOKIE = 'tf_rt';
 const COOKIE_PATH = '/api/auth';
 const authThrottle = { default: { limit: config.throttleAuthLimit, ttl: 60_000 } };
 
+/** Tài khoản/phiên chỉ thao tác qua phiên đăng nhập; API token chỉ được đọc GET /auth/me. */
 @ApiTags('auth')
+@SessionOnly()
 @Controller('auth')
 export class AuthController {
   constructor(private readonly auth: AuthService) {}
@@ -53,6 +55,7 @@ export class AuthController {
   }
 
   @ApiBearerAuth()
+  @SessionOnly(false)
   @Get('me')
   me(@ReqCtx() ctx: Ctx) {
     return this.auth.me(ctx.user.id);
@@ -90,6 +93,42 @@ export class AuthController {
   @Delete('sessions/:id')
   revoke(@ReqCtx() ctx: Ctx, @Param('id', ParseUUIDPipe) id: string) {
     return this.auth.revokeSession(ctx, id);
+  }
+
+  // ---- Xác thực email, quên mật khẩu -----------------------------------------
+
+  @Public()
+  @Throttle(authThrottle)
+  @HttpCode(200)
+  @Post('verify-email')
+  verifyEmail(@Body() dto: TokenDto, @AnonReqCtx() meta: AnonCtx) {
+    return this.auth.verifyEmail(dto.token, meta);
+  }
+
+  @ApiBearerAuth()
+  @Throttle(authThrottle)
+  @HttpCode(204)
+  @Post('resend-verification')
+  resendVerification(@ReqCtx() ctx: Ctx) {
+    return this.auth.resendVerification(ctx);
+  }
+
+  /** Luôn 204 (không tiết lộ email có tồn tại hay không). */
+  @Public()
+  @Throttle(authThrottle)
+  @HttpCode(204)
+  @Post('forgot-password')
+  forgotPassword(@Body() dto: EmailDto, @AnonReqCtx() meta: AnonCtx) {
+    this.auth.forgotPassword(dto.email, meta);
+  }
+
+  @Public()
+  @Throttle(authThrottle)
+  @HttpCode(204)
+  @Post('reset-password')
+  async resetPassword(@Body() dto: ResetPasswordDto, @AnonReqCtx() meta: AnonCtx, @Res({ passthrough: true }) res: Response) {
+    await this.auth.resetPassword(dto, meta);
+    this.clearCookie(res);
   }
 
   private respond(res: Response, r: AuthResult) {

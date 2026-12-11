@@ -1,17 +1,9 @@
-import { expect, Page, test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import { register, verifyEmail } from './helpers';
 
 const stamp = Date.now();
 const owner = { name: 'Owner An', email: `owner${stamp}@e2e.dev`, password: 'password123' };
 const viewer = { name: 'Viewer Bình', email: `viewer${stamp}@e2e.dev`, password: 'password123' };
-
-async function register(page: Page, u: typeof owner, path = '/register') {
-  await page.goto(path);
-  await page.getByLabel(/Họ tên|Full name/).fill(u.name);
-  await page.getByLabel('Email').fill(u.email);
-  await page.getByLabel(/^(Mật khẩu|Password)$/).fill(u.password);
-  await page.getByLabel(/Nhập lại mật khẩu|Confirm password/).fill(u.password);
-  await page.getByRole('button', { name: /Đăng ký|Sign up/ }).click();
-}
 
 test('owner builds a board, invites a viewer, viewer is read-only, owner audits', async ({ browser }) => {
   // ---- Owner ---------------------------------------------------------------
@@ -19,6 +11,10 @@ test('owner builds a board, invites a viewer, viewer is read-only, owner audits'
   const p = await ownerCtx.newPage();
   await register(p, owner);
   await expect(p.getByRole('heading', { name: 'Workspace của bạn' })).toBeVisible();
+  // Chưa xác thực email → có banner nhắc; xác thực qua link trong email (Mailpit).
+  await expect(p.getByTestId('verify-banner')).toBeVisible();
+  await verifyEmail(p, owner.email);
+  await expect(p.getByTestId('verify-banner')).toHaveCount(0);
 
   await p.getByPlaceholder('Tên workspace').fill('Nhóm E2E');
   await p.getByRole('button', { name: 'Tạo workspace' }).click();
@@ -83,6 +79,8 @@ test('owner builds a board, invites a viewer, viewer is read-only, owner audits'
   await expect(v.getByText(/Bạn được mời vào/)).toContainText('Nhóm E2E');
   await v.getByRole('link', { name: 'Đăng ký' }).click();
   await register(v, viewer, v.url().replace(/^https?:\/\/[^/]+/, ''));
+  await expect(v.getByText(/Bạn được mời vào/)).toBeVisible();
+  await verifyEmail(v, viewer.email, new URL(inviteUrl).pathname);
   await v.getByRole('button', { name: 'Tham gia' }).click();
   await expect(v.getByRole('heading', { name: 'Nhóm E2E' })).toBeVisible();
   await expect(v.getByRole('link', { name: 'Audit log' })).toHaveCount(0);

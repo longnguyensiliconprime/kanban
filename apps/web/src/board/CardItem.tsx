@@ -28,6 +28,7 @@ export function CardFace({ card, dragging }: { card: CardSummary; dragging?: boo
           </span>
         )}
         {card._count.comments > 0 && <span className="text-slate-500">💬 {card._count.comments}</span>}
+        {card._count.attachments > 0 && <span className="text-slate-500" data-testid="attachment-count">📎 {card._count.attachments}</span>}
         {card.assignee && <span className="ml-auto"><Avatar name={card.assignee.name} size="sm" /></span>}
       </div>
     </div>

@@ -1,7 +1,7 @@
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { fmtDateTime } from '../i18n';
+import { fmtBytes, fmtDateTime } from '../i18n';
 import type { AuditEntry } from '../lib/types';
 
 /** Diễn giải metadata thành các dòng ngắn gọn "khóa: từ → đến". */
@@ -15,6 +15,10 @@ function describe(meta: AuditEntry['metadata'], t: TFunction, users: Record<stri
     if (typeof v === 'string' && ['PRIVATE', 'WORKSPACE'].includes(v)) return t(`boards.${v}`);
     if (typeof v === 'string' && users[v]) return users[v];
     if (Array.isArray(v)) return v.map(fmt).join(', ');
+    if (v && typeof v === 'object' && 'field' in v) {
+      const o = v as { field: string; userId?: string };
+      return `${t(`realtime.fields.${o.field}`, { defaultValue: o.field })}${o.userId ? ` (${users[o.userId] ?? '?'})` : ''}`;
+    }
     return String(v);
   };
   const lines: string[] = [];
@@ -28,7 +32,7 @@ function describe(meta: AuditEntry['metadata'], t: TFunction, users: Record<stri
         if ('changed' in o) lines.push(`${k}: ✎`);
         else if ('from' in o || 'to' in o) lines.push(`${k}: ${fmt(o.from)} → ${fmt(o.to)}`);
         else lines.push(`${k}: ${JSON.stringify(o)}`);
-      } else lines.push(`${k}: ${fmt(v)}`);
+      } else lines.push(`${k}: ${key === 'size' && typeof v === 'number' ? fmtBytes(v) : fmt(v)}`);
     }
   };
   // Tiêu đề đã hiển thị ở dòng chính → bỏ khóa title cấp cao nhất (vẫn giữ changes.title).
@@ -60,6 +64,7 @@ export function AuditList({ items, showIp = true, users = {} }: { items: AuditEn
                 <span className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${e.category === 'SECURITY' ? 'bg-rose-100 text-rose-700' : 'bg-sky-100 text-sky-700'}`}>{t(`audit.${e.category}`)}</span>
                 <span className="font-medium">{t(`actions.${e.action}`, { defaultValue: e.action })}</span>
                 {typeof e.metadata?.title === 'string' && <span className="truncate text-slate-600">“{e.metadata.title}”</span>}
+                {e.apiTokenId && <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600" title={e.apiTokenId}>API token</span>}
                 {boardId && <Link to={`/b/${boardId}`} className="text-xs text-indigo-600 hover:underline">↗</Link>}
               </div>
               <ul className="mt-0.5 text-xs text-slate-500">

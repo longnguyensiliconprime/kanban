@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import i18n from '../i18n';
 import { post, refreshSession, setAccessToken, setOnUnauthorized } from './api';
+import { connectRealtime, disconnectRealtime } from './realtime';
 import type { User } from './types';
 
 interface AuthState {
@@ -25,10 +26,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const clear = useCallback(() => {
+    disconnectRealtime();
     setAccessToken(null);
     setUserState(null);
     qc.clear();
   }, [qc]);
+
+  useEffect(() => {
+    if (user) connectRealtime();
+  }, [user]);
 
   useEffect(() => {
     setOnUnauthorized(clear);

@@ -19,7 +19,7 @@ async function main() {
   if (process.env.NODE_ENV === 'production') throw new Error('Không seed dữ liệu demo trên production');
   const passwordHash = await argon2.hash(PASSWORD, { type: argon2.argon2id });
   const users = await Promise.all(
-    USERS.map(([email, name]) => prisma.user.upsert({ where: { email }, update: {}, create: { email, name, passwordHash } })),
+    USERS.map(([email, name]) => prisma.user.upsert({ where: { email }, update: {}, create: { email, name, passwordHash, emailVerifiedAt: new Date() } })),
   );
   const existing = await prisma.membership.findFirst({ where: { userId: users[0].id, role: 'OWNER', workspace: { name: 'Demo Team' } } });
   if (existing) return console.log('Demo data đã tồn tại.');

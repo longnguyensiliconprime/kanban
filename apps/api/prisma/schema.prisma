@@ -31,12 +31,33 @@ enum AuditCategory {
   SECURITY
 }
 
+enum EmailTokenType {
+  VERIFY_EMAIL
+  RESET_PASSWORD
+}
+
+enum TokenScope {
+  READ
+  WRITE
+}
+
+enum DeliveryStatus {
+  PENDING
+  SUCCESS
+  FAILED
+}
+
 model User {
   id           String   @id @default(uuid())
   email        String   @unique
   name         String
   passwordHash String
   locale       String   @default("vi")
+  /// null = chưa xác thực email (tài khoản cũ được migration coi là đã xác thực)
+  emailVerifiedAt  DateTime?
+  /// Số lần đăng nhập sai liên tiếp; về 0 khi đăng nhập đúng hoặc khi bị khóa.
+  failedLoginCount Int       @default(0)
+  lockedUntil      DateTime?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -47,6 +68,45 @@ model User {
   assignedCards    Card[]       @relation("CardAssignee")
   comments         Comment[]
   createdInvites   Invite[]
+  emailTokens      EmailToken[]
+  apiTokens        ApiToken[]
+  attachments      Attachment[]
+  createdWebhooks  Webhook[]
+}
+
+/// Link xác thực email / đặt lại mật khẩu: chỉ lưu sha256, dùng một lần.
+model EmailToken {
+  id        String         @id @default(uuid())
+  userId    String
+  type      EmailTokenType
+  tokenHash String         @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime       @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+}
+
+/// API token cá nhân: `tfp_<secret>`, chỉ lưu sha256; quyền = min(scope, vai trò hiện tại).
+model ApiToken {
+  id         String     @id @default(uuid())
+  userId     String
+  name       String
+  /// 8 ký tự đầu của secret để người dùng nhận ra token (không đủ để đoán).
+  prefix     String
+  tokenHash  String     @unique
+  scope      TokenScope
+  expiresAt  DateTime
+  lastUsedAt DateTime?
+  lastUsedIp String?
+  revokedAt  DateTime?
+  createdAt  DateTime   @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 /// Một phiên đăng nhập = một refresh token (xoay vòng mỗi lần refresh).
@@ -79,6 +139,8 @@ model Workspace {
   memberships Membership[]
   boards      Board[]
   invites     Invite[]
+  attachments Attachment[]
+  webhooks    Webhook[]
 }
 
 /// Ràng buộc "đúng một Owner mỗi workspace" được bảo đảm bằng partial unique index
@@ -159,6 +221,10 @@ model Card {
   position    Int
   archivedAt  DateTime?
   createdById String
+  /// Tăng mỗi lần sửa/di chuyển/lưu trữ thẻ — dùng để phát hiện ghi đè (last-write-wins + thông báo).
+  version     Int       @default(0)
+  /// { field: { by: userId, v: version } } — ai sửa trường nào gần nhất, ở phiên bản nào.
+  editMeta    Json      @default("{}")
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
@@ -167,6 +233,7 @@ model Card {
   assignee  User?     @relation("CardAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
   createdBy User      @relation("CardCreator", fields: [createdById], references: [id])
   comments  Comment[]
+  attachments Attachment[]
 
   @@index([columnId, position])
   @@index([boardId])
@@ -200,8 +267,76 @@ model AuditLog {
   metadata    Json?
   ip          String?
   userAgent   String?
+  /// Thao tác được thực hiện bằng API token nào (null = phiên đăng nhập).
+  apiTokenId  String?
   createdAt   DateTime      @default(now())
 
   @@index([workspaceId, createdAt(sort: Desc)])
   @@index([actorId, createdAt(sort: Desc)])
+}
+
+/// Tệp đính kèm. Nội dung nằm ở thư mục lưu trữ (ngoài web root) theo `storageKey` do server sinh.
+model Attachment {
+  id          String   @id @default(uuid())
+  workspaceId String
+  boardId     String
+  cardId      String
+  uploaderId  String
+  filename    String
+  mimeType    String
+  size        Int
+  storageKey  String   @unique
+  createdAt   DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  card      Card      @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  uploader  User      @relation(fields: [uploaderId], references: [id], onDelete: Cascade)
+
+  @@index([cardId])
+  @@index([workspaceId])
+  @@index([boardId])
+}
+
+model Webhook {
+  id              String   @id @default(uuid())
+  workspaceId     String
+  url             String
+  description     String   @default("")
+  events          String[]
+  /// Secret ký HMAC, mã hóa AES-256-GCM (iv.tag.ciphertext, base64url).
+  secretEncrypted String
+  active          Boolean  @default(true)
+  createdById     String
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  workspace  Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy  User              @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  deliveries WebhookDelivery[]
+
+  @@index([workspaceId])
+}
+
+/// Một lần gửi sự kiện (outbox): tạo trong cùng transaction với thay đổi, worker gửi sau khi commit.
+model WebhookDelivery {
+  id             String         @id @default(uuid())
+  webhookId      String
+  event          String
+  payload        Json
+  status         DeliveryStatus @default(PENDING)
+  attempts       Int            @default(0)
+  responseStatus Int?
+  responseBody   String?
+  error          String?
+  durationMs     Int?
+  /// Gửi lại thủ công từ delivery nào.
+  redeliveryOfId String?
+  createdAt      DateTime       @default(now())
+  lastAttemptAt  DateTime?
+  nextAttemptAt  DateTime?
+
+  webhook Webhook @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+
+  @@index([webhookId, createdAt(sort: Desc)])
+  @@index([status, createdAt])
 }

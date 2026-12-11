@@ -13,6 +13,10 @@ export const qk = {
   archivedCards: (id: string) => ['board', id, 'archived'] as const,
   card: (id: string) => ['card', id] as const,
   sessions: ['sessions'] as const,
+  tokens: ['api-tokens'] as const,
+  webhooks: (id: string) => ['workspace', id, 'webhooks'] as const,
+  deliveries: (id: string) => ['webhook', id, 'deliveries'] as const,
+  storage: (id: string) => ['workspace', id, 'storage'] as const,
   securityEvents: ['security-events'] as const,
 };
 
