@@ -1,7 +1,10 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
+import { AttachmentsService } from '../attachments/attachments.service';
 import { AccessService } from '../common/access.service';
+import { EventsService } from '../events/events.service';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { Policy } from '../common/permissions';
 import { Ctx } from '../common/request-context';
 import { PrismaService, Tx } from '../prisma/prisma.service';
@@ -11,9 +14,9 @@ export const userBrief = { select: { id: true, name: true, email: true } } as co
 
 export const cardSummarySelect = {
   id: true, columnId: true, title: true, priority: true, dueDate: true, position: true,
-  archivedAt: true, createdById: true, updatedAt: true,
+  archivedAt: true, createdById: true, updatedAt: true, version: true,
   assignee: userBrief,
-  _count: { select: { comments: true } },
+  _count: { select: { comments: true, attachments: true } },
 } satisfies Prisma.CardSelect;
 
 /** Khóa hàng board để tuần tự hóa các thao tác thay đổi thứ tự trong cùng board. */
@@ -26,6 +29,9 @@ export class BoardsService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly access: AccessService,
+    private readonly events: EventsService,
+    private readonly attachments: AttachmentsService,
+    private readonly realtime: RealtimeGateway,
   ) {}
 
   async list(userId: string, workspaceId: string, archived = false) {
@@ -92,7 +98,7 @@ export class BoardsService {
   async update(ctx: Ctx, boardId: string, dto: UpdateBoardDto) {
     const { board, membership } = await this.access.board(ctx.user.id, boardId);
     if (!Policy.canManageBoard(membership.role, ctx.user.id, board)) throw new ForbiddenException('Không đủ quyền');
-    return this.prisma.$transaction(async (tx) => {
+    return this.events.transaction(async (tx, ev) => {
       const updated = await tx.board.update({ where: { id: boardId }, data: dto });
       const changes: Record<string, unknown> = {};
       for (const k of ['name', 'visibility'] as const) {
@@ -104,6 +110,9 @@ export class BoardsService {
           workspaceId: board.workspaceId, action: 'board.updated', entityType: 'board', entityId: boardId,
           metadata: changes as Prisma.InputJsonValue,
         });
+        await ev.emit({ type: 'board.updated', workspaceId: board.workspaceId, boardId, data: { changes: Object.keys(changes) } });
+        // Board chuyển sang riêng tư → ai không còn quyền xem bị đẩy khỏi phòng real-time.
+        if (changes.visibility) ev.afterCommit(() => this.realtime.revalidateBoard(boardId));
       }
       return updated;
     });
@@ -112,8 +121,9 @@ export class BoardsService {
   async setArchived(ctx: Ctx, boardId: string, archived: boolean) {
     const { board, membership } = await this.access.board(ctx.user.id, boardId);
     if (!Policy.canManageBoard(membership.role, ctx.user.id, board)) throw new ForbiddenException('Không đủ quyền');
-    return this.prisma.$transaction(async (tx) => {
+    return this.events.transaction(async (tx, ev) => {
       const updated = await tx.board.update({ where: { id: boardId }, data: { archivedAt: archived ? new Date() : null } });
+      await ev.emit({ type: archived ? 'board.archived' : 'board.restored', workspaceId: board.workspaceId, boardId, data: {} });
       await this.audit.log(tx, ctx, {
         workspaceId: board.workspaceId, action: archived ? 'board.archived' : 'board.restored',
         entityType: 'board', entityId: boardId, metadata: { name: board.name },
@@ -125,9 +135,12 @@ export class BoardsService {
   async remove(ctx: Ctx, boardId: string) {
     const { board, membership } = await this.access.board(ctx.user.id, boardId);
     if (!Policy.canManageBoard(membership.role, ctx.user.id, board)) throw new ForbiddenException('Không đủ quyền');
-    await this.prisma.$transaction(async (tx) => {
+    await this.events.transaction(async (tx, ev) => {
       const cardCount = await tx.card.count({ where: { boardId } });
+      const keys = await this.attachments.keysFor(tx, { boardId });
       await tx.board.delete({ where: { id: boardId } });
+      ev.afterCommit(() => this.attachments.deleteFiles(keys));
+      ev.afterCommit(() => this.realtime.closeBoard(boardId));
       await this.audit.log(tx, ctx, {
         workspaceId: board.workspaceId, action: 'board.deleted', entityType: 'board', entityId: boardId,
         metadata: { name: board.name, cardCount },
@@ -148,7 +161,7 @@ export class BoardsService {
 
   async createColumn(ctx: Ctx, boardId: string, dto: ColumnDto) {
     const { board } = await this.access.boardForEdit(ctx.user.id, boardId);
-    return this.prisma.$transaction(async (tx) => {
+    return this.events.transaction(async (tx, ev) => {
       await lockBoard(tx, boardId);
       const count = await tx.column.count({ where: { boardId } });
       if (count >= 50) throw new BadRequestException('Tối đa 50 cột mỗi board');
@@ -157,6 +170,7 @@ export class BoardsService {
         workspaceId: board.workspaceId, action: 'column.created', entityType: 'column', entityId: col.id,
         metadata: { boardId, name: col.name },
       });
+      await ev.emit({ type: 'column.created', workspaceId: board.workspaceId, boardId, data: { columnId: col.id, name: col.name } });
       return { ...col, cards: [] };
     });
   }
@@ -164,8 +178,9 @@ export class BoardsService {
   async renameColumn(ctx: Ctx, columnId: string, dto: ColumnDto) {
     const col = await this.findColumn(columnId);
     const { board } = await this.access.boardForEdit(ctx.user.id, col.boardId);
-    return this.prisma.$transaction(async (tx) => {
+    return this.events.transaction(async (tx, ev) => {
       const updated = await tx.column.update({ where: { id: columnId }, data: { name: dto.name } });
+      await ev.emit({ type: 'column.updated', workspaceId: board.workspaceId, boardId: board.id, data: { columnId, name: dto.name } });
       await this.audit.log(tx, ctx, {
         workspaceId: board.workspaceId, action: 'column.updated', entityType: 'column', entityId: columnId,
         metadata: { boardId: board.id, name: { from: col.name, to: dto.name } },
@@ -178,8 +193,9 @@ export class BoardsService {
   async removeColumn(ctx: Ctx, columnId: string) {
     const col = await this.findColumn(columnId);
     const { board } = await this.access.boardForEdit(ctx.user.id, col.boardId);
-    await this.prisma.$transaction(async (tx) => {
+    await this.events.transaction(async (tx, ev) => {
       await lockBoard(tx, board.id);
+      await ev.emit({ type: 'column.deleted', workspaceId: board.workspaceId, boardId: board.id, data: { columnId } });
       const active = await tx.card.count({ where: { columnId, archivedAt: null } });
       if (active > 0) throw new ConflictException('Hãy chuyển hoặc lưu trữ các thẻ trước khi xóa cột');
       const archived = await tx.card.count({ where: { columnId } });
@@ -199,8 +215,9 @@ export class BoardsService {
 
   async reorderColumns(ctx: Ctx, boardId: string, dto: ReorderColumnsDto) {
     const { board } = await this.access.boardForEdit(ctx.user.id, boardId);
-    await this.prisma.$transaction(async (tx) => {
+    await this.events.transaction(async (tx, ev) => {
       await lockBoard(tx, boardId);
+      await ev.emit({ type: 'column.reordered', workspaceId: board.workspaceId, boardId, data: { columnIds: dto.columnIds } });
       const cols = await tx.column.findMany({ where: { boardId }, orderBy: { position: 'asc' } });
       const ids = new Set(cols.map((c) => c.id));
       if (dto.columnIds.length !== ids.size || new Set(dto.columnIds).size !== ids.size || !dto.columnIds.every((id) => ids.has(id))) {

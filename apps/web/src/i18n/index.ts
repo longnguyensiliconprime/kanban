@@ -25,4 +25,13 @@ export const fmtDate = (d: string | Date, opts: Intl.DateTimeFormatOptions = { d
   new Date(d).toLocaleString(dateLocale(), opts);
 export const fmtDateTime = (d: string | Date) => fmtDate(d, { dateStyle: 'short', timeStyle: 'short' });
 
+export const fmtBytes = (n: number) => {
+  if (n < 1024) return `${n} B`;
+  const units = ['KB', 'MB', 'GB'];
+  let v = n / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return `${v.toLocaleString(dateLocale(), { maximumFractionDigits: v < 10 ? 1 : 0 })} ${units[i]}`;
+};
+
 export default i18n;

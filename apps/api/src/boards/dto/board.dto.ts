@@ -50,11 +50,17 @@ export class UpdateCardDto {
   @ValidateIf((_, v) => v !== null && v !== undefined) @IsUUID() assigneeId?: string | null;
   /** null = xóa hạn chót */
   @ValidateIf((_, v) => v !== null && v !== undefined) @Type(() => Date) @IsDate() dueDate?: Date | null;
+  /**
+   * Phiên bản thẻ mà client đang nhìn thấy (tùy chọn). Có giá trị → server phát hiện khi request này
+   * ghi đè thay đổi của người khác, báo cho cả hai bên. Không chặn ghi (last-write-wins).
+   */
+  @IsOptional() @IsInt() @Min(0) baseVersion?: number;
 }
 
 export class MoveCardDto {
   @IsUUID() columnId: string;
   @IsInt() @Min(0) @Max(100000) index: number;
+  @IsOptional() @IsInt() @Min(0) baseVersion?: number;
 }
 
 export class CommentDto {

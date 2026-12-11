@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post } f
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { config } from '../common/config';
-import { Ctx, Public, ReqCtx } from '../common/request-context';
+import { Ctx, Public, ReqCtx, RequireVerifiedEmail, SessionOnly } from '../common/request-context';
 import { CreateInviteDto } from '../workspaces/dto/workspace.dto';
 import { InvitesService } from './invites.service';
 
@@ -45,6 +45,8 @@ export class InvitesController {
 
   @ApiBearerAuth()
   @Throttle(tokenThrottle)
+  @RequireVerifiedEmail()
+  @SessionOnly()
   @Post('invites/:token/accept')
   accept(@ReqCtx() ctx: Ctx, @Param('token') token: string) {
     return this.invites.accept(ctx, token);

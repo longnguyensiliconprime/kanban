@@ -15,7 +15,9 @@ export function PageLoader() {
 export function ErrorBox({ error }: { error: unknown }) {
   const { t } = useTranslation();
   if (!error) return null;
-  const msg = error instanceof ApiError && error.status === 404 ? t('common.notFound') : error instanceof Error ? error.message : t('common.error');
+  const msg = error instanceof ApiError && error.status === 404 ? t('common.notFound')
+    : error instanceof ApiError && error.code === 'EMAIL_NOT_VERIFIED' ? t('recovery.needVerify')
+    : error instanceof Error ? error.message : t('common.error');
   return <div role="alert" className="whitespace-pre-line rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{msg}</div>;
 }
 
@@ -65,7 +67,9 @@ export function Modal({ open, onClose, title, children, wide }: { open: boolean;
   return (
     <dialog
       ref={ref}
-      onClose={onClose}
+      // React lan sự kiện close của <dialog> con lên <dialog> cha: chỉ xử lý khi chính dialog này đóng,
+      // nếu không, đóng hộp xác nhận/xem trước lồng bên trong sẽ đóng luôn modal bên ngoài.
+      onClose={(e) => { if (e.target === ref.current) onClose(); }}
       onClick={(e) => { if (e.target === ref.current) onClose(); }}
       className={`m-auto w-[calc(100%-1.5rem)] rounded-xl p-0 shadow-xl backdrop:bg-slate-900/40 ${wide ? 'max-w-3xl' : 'max-w-md'}`}
     >

@@ -6,6 +6,7 @@ import App from './App';
 import './i18n';
 import './index.css';
 import { ApiError } from './lib/api';
+import { ToastProvider } from './components/toast';
 import { AuthProvider } from './lib/auth';
 
 const queryClient = new QueryClient({
@@ -21,9 +22,11 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
-        <AuthProvider>
-          <App />
-        </AuthProvider>
+        <ToastProvider>
+          <AuthProvider>
+            <App />
+          </AuthProvider>
+        </ToastProvider>
       </BrowserRouter>
     </QueryClientProvider>
   </StrictMode>,

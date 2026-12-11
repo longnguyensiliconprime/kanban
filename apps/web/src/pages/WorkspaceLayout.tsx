@@ -17,7 +17,8 @@ export function WorkspaceLayout() {
   const tabs = [
     { to: '', label: t('nav.boards'), end: true },
     { to: 'members', label: t('nav.members') },
-    ...(isAdmin ? [{ to: 'audit', label: t('nav.audit') }, { to: 'settings', label: t('nav.settings') }] : []),
+    ...(isAdmin ? [{ to: 'audit', label: t('nav.audit') }, { to: 'webhooks', label: t('nav.webhooks') }] : []),
+    { to: 'settings', label: t('nav.settings') },
   ];
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-6">

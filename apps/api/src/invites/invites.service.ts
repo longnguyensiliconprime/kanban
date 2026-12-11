@@ -4,6 +4,7 @@ import { AccessService } from '../common/access.service';
 import { randomToken, sha256 } from '../common/crypto';
 import { Policy } from '../common/permissions';
 import { Ctx } from '../common/request-context';
+import { EventsService } from '../events/events.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateInviteDto } from '../workspaces/dto/workspace.dto';
 
@@ -17,6 +18,7 @@ export class InvitesService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly access: AccessService,
+    private readonly events: EventsService,
   ) {}
 
   async list(userId: string, workspaceId: string) {
@@ -83,7 +85,7 @@ export class InvitesService {
   }
 
   async accept(ctx: Ctx, token: string) {
-    return this.prisma.$transaction(async (tx) => {
+    return this.events.transaction(async (tx, ev) => {
       const inv = await tx.invite.findUnique({ where: { tokenHash: sha256(token) } });
       if (!inv) throw new NotFoundException('Link mời không hợp lệ');
       const existing = await tx.membership.findUnique({
@@ -104,6 +106,7 @@ export class InvitesService {
         entityId: ctx.user.id,
         metadata: { role: inv.role, inviteId: inv.id },
       });
+      await ev.emit({ type: 'member.joined', workspaceId: inv.workspaceId, data: { userId: ctx.user.id, email: ctx.user.email, role: inv.role } });
       return { workspaceId: inv.workspaceId, role: inv.role, alreadyMember: false };
     });
   }

@@ -2,6 +2,17 @@ import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/commo
 import { Board, Membership } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { Policy } from './permissions';
+import { currentRequest, SAFE_METHODS } from './request-context';
+
+/** Chặn thao tác ghi bằng API token trong workspace mà chủ token chỉ là Viewer. */
+export function assertTokenWriteAllowed(m: Pick<Membership, 'role' | 'userId'>) {
+  const store = currentRequest();
+  // Chỉ áp dụng cho chính chủ token: các kiểm tra quyền cho người KHÁC trong cùng request
+  // (kiểm tra lại phòng real-time, thông báo ghi đè…) không bị ảnh hưởng.
+  if (store?.user?.tokenId && store.user.id === m.userId && !SAFE_METHODS.has(store.method) && !Policy.tokenMayWrite(m.role)) {
+    throw new ForbiddenException('API token của Viewer chỉ có quyền đọc');
+  }
+}
 
 /**
  * Tra cứu quyền truy cập. Không phải thành viên / không thấy board → 404
@@ -14,6 +25,7 @@ export class AccessService {
   async membership(userId: string, workspaceId: string): Promise<Membership> {
     const m = await this.prisma.membership.findUnique({ where: { workspaceId_userId: { workspaceId, userId } } });
     if (!m) throw new NotFoundException('Workspace không tồn tại');
+    assertTokenWriteAllowed(m);
     return m;
   }
 
@@ -26,6 +38,7 @@ export class AccessService {
     if (!membership || !Policy.canViewBoard(membership.role, userId, board)) {
       throw new NotFoundException('Board không tồn tại');
     }
+    assertTokenWriteAllowed(membership);
     return { board, membership };
   }
 

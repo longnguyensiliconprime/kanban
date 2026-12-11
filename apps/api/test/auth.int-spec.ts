@@ -9,7 +9,7 @@ describe('Auth & sessions', () => {
   it('register sets httpOnly strict refresh cookie and never returns password hash', async () => {
     const res = await env.http().post('/api/auth/register')
       .send({ email: ' Alice@Test.dev ', name: 'Alice', password: 'password123' }).expect(201);
-    expect(res.body.user).toEqual({ id: expect.any(String), email: 'alice@test.dev', name: 'Alice', locale: 'vi' });
+    expect(res.body.user).toEqual({ id: expect.any(String), email: 'alice@test.dev', name: 'Alice', locale: 'vi', emailVerified: false });
     expect(JSON.stringify(res.body)).not.toContain('passwordHash');
     const cookie = (res.headers['set-cookie'] as unknown as string[])[0];
     expect(cookie).toMatch(/HttpOnly/);
@@ -18,8 +18,8 @@ describe('Auth & sessions', () => {
   });
 
   it('rejects duplicate email, weak password and unknown fields', async () => {
-    await env.user('a');
-    await env.http().post('/api/auth/register').send({ email: 'a1@test.dev', name: 'x', password: 'password123' }).expect(409);
+    const a = await env.user('a');
+    await env.http().post('/api/auth/register').send({ email: a.email.toUpperCase(), name: 'x', password: 'password123' }).expect(409);
     await env.http().post('/api/auth/register').send({ email: 'b@test.dev', name: 'x', password: 'short' }).expect(400);
     await env.http().post('/api/auth/register')
       .send({ email: 'c@test.dev', name: 'x', password: 'password123', role: 'OWNER' }).expect(400);

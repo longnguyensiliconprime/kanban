@@ -23,6 +23,8 @@ export const Policy = {
   createBoard: (r: Role) => atLeast(r, 'MEMBER'),
   editBoardContent: (r: Role) => atLeast(r, 'MEMBER'),
   comment: (_r: Role) => true,
+  manageWebhooks: (r: Role) => atLeast(r, 'ADMIN'),
+  uploadAttachment: (r: Role) => atLeast(r, 'MEMBER'),
 
   /** Vai trò mà actor được phép gán qua link mời. Không ai mời được OWNER. */
   canGrantRole(actor: Role, target: Role): boolean {
@@ -68,6 +70,18 @@ export const Policy = {
     if (atLeast(role, 'ADMIN')) return true;
     return card.createdById === userId && atLeast(role, 'MEMBER');
   },
+
+  /** Xóa tệp đính kèm: Admin+ xóa mọi tệp; Member chỉ xóa tệp mình tải lên; Viewer không xóa. */
+  canDeleteAttachment(role: Role, userId: string, a: { uploaderId: string }): boolean {
+    if (atLeast(role, 'ADMIN')) return true;
+    return a.uploaderId === userId && atLeast(role, 'MEMBER');
+  },
+
+  /**
+   * API token: quyền không vượt quá vai trò hiện tại. Trong workspace mà chủ token là Viewer,
+   * token (kể cả scope WRITE) chỉ được đọc — kể cả bình luận.
+   */
+  tokenMayWrite: (role: Role) => atLeast(role, 'MEMBER'),
 
   canEditComment: (userId: string, comment: { authorId: string }) => comment.authorId === userId,
 

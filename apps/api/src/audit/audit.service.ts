@@ -13,7 +13,7 @@ export interface AuditEntry {
 }
 
 /** Các action được xếp vào nhóm SECURITY (mặc định DATA). */
-const SECURITY_PREFIXES = ['auth.', 'member.', 'invite.', 'workspace.ownership', 'workspace.deleted'];
+const SECURITY_PREFIXES = ['auth.', 'member.', 'invite.', 'workspace.ownership', 'workspace.deleted', 'webhook.', 'token.'];
 
 export interface AuditQuery {
   action?: string;
@@ -37,7 +37,7 @@ export class AuditService {
    */
   async log(
     tx: Tx | PrismaService,
-    ctx: Ctx | (AnonCtx & { user?: { id: string; email: string } }),
+    ctx: Ctx | (AnonCtx & { user?: { id: string; email: string; tokenId?: string } }),
     entry: AuditEntry,
   ) {
     const category =
@@ -54,6 +54,7 @@ export class AuditService {
         metadata: entry.metadata,
         ip: ctx.ip ?? null,
         userAgent: ctx.userAgent ?? null,
+        apiTokenId: ctx.user?.tokenId ?? null,
       },
     });
   }

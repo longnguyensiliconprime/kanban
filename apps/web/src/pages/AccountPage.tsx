@@ -5,12 +5,12 @@ import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { z } from 'zod';
 import { AuditList } from '../components/AuditList';
-import { ErrorBox, Field, PageLoader } from '../components/ui';
+import { ErrorBox, Field, PageLoader, useConfirm } from '../components/ui';
 import { fmtDateTime } from '../i18n';
 import { del, get, patch, post } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { qk } from '../lib/queries';
-import type { AuditEntry, Page, Session, User } from '../lib/types';
+import { qk, useWorkspaces } from '../lib/queries';
+import type { ApiToken, AuditEntry, Page, Session, User } from '../lib/types';
 
 export function AccountPage() {
   const { t } = useTranslation();
@@ -20,6 +20,7 @@ export function AccountPage() {
       <Profile />
       <ChangePassword />
       <Sessions />
+      <ApiTokens />
       <SecurityEvents />
     </div>
   );
@@ -107,6 +108,83 @@ function Sessions() {
         </ul>
       )}
       <ErrorBox error={revoke.error ?? revokeAll.error} />
+    </section>
+  );
+}
+
+function ApiTokens() {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const { user } = useAuth();
+  const { confirm, dialog } = useConfirm();
+  const ws = useWorkspaces();
+  const viewerOnly = !!ws.data && !ws.data.some((w) => w.role !== 'VIEWER');
+  const q = useQuery({ queryKey: qk.tokens, queryFn: () => get<ApiToken[]>('/tokens') });
+  const [name, setName] = useState('');
+  const [scope, setScope] = useState<'READ' | 'WRITE'>('READ');
+  const [days, setDays] = useState(30);
+  const [created, setCreated] = useState<ApiToken | null>(null);
+  const [copied, setCopied] = useState(false);
+  const refresh = () => { qc.invalidateQueries({ queryKey: qk.tokens }); qc.invalidateQueries({ queryKey: qk.securityEvents }); };
+  const create = useMutation({
+    mutationFn: () => post<ApiToken>('/tokens', { name, scope: viewerOnly ? 'READ' : scope, expiresInDays: days }),
+    onSuccess: (tok) => { setCreated(tok); setCopied(false); setName(''); refresh(); },
+  });
+  const revoke = useMutation({ mutationFn: (id: string) => del(`/tokens/${id}`), onSuccess: refresh });
+  return (
+    <section className="card p-4" data-testid="api-tokens">
+      <h2 className="font-semibold">{t('tokens.title')}</h2>
+      <p className="mb-3 mt-1 text-xs text-slate-500">{t('tokens.hint')}</p>
+      {user!.emailVerified ? (
+        <form className="grid gap-2 sm:grid-cols-[1fr_auto_auto_auto] sm:items-end" onSubmit={(e) => { e.preventDefault(); if (name.trim()) create.mutate(); }}>
+          <Field label={t('tokens.name')}>{(id) => <input id={id} className="input" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />}</Field>
+          <Field label={t('tokens.scope')}>{(id) => (
+            <select id={id} className="input" value={viewerOnly ? 'READ' : scope} disabled={viewerOnly} onChange={(e) => setScope(e.target.value as 'READ' | 'WRITE')}>
+              <option value="READ">{t('tokens.READ')}</option>
+              <option value="WRITE">{t('tokens.WRITE')}</option>
+            </select>
+          )}</Field>
+          <Field label={t('tokens.expires')}>{(id) => (
+            <select id={id} className="input" value={days} onChange={(e) => setDays(Number(e.target.value))}>
+              {[7, 30, 90, 365].map((n) => <option key={n} value={n}>{t('tokens.days', { n })}</option>)}
+            </select>
+          )}</Field>
+          <button className="btn-primary" disabled={!name.trim() || create.isPending}>{t('tokens.create')}</button>
+          {viewerOnly && <p className="text-xs text-slate-500 sm:col-span-4">{t('tokens.viewerOnlyRead')}</p>}
+        </form>
+      ) : <p className="text-sm text-amber-800">{t('recovery.needVerify')}</p>}
+      <ErrorBox error={create.error ?? revoke.error} />
+      {created?.token && (
+        <div className="mt-3 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm" role="status">
+          <p className="font-medium text-emerald-800">{t('tokens.createdOnce')}</p>
+          <div className="mt-2 flex gap-2">
+            <code className="min-w-0 flex-1 truncate rounded bg-white px-2 py-1 font-mono text-xs" data-testid="new-token">{created.token}</code>
+            <button className="btn-secondary text-xs" onClick={() => { navigator.clipboard?.writeText(created.token!); setCopied(true); }}>{copied ? t('common.copied') : t('common.copy')}</button>
+            <button className="btn-ghost text-xs" onClick={() => setCreated(null)}>✕</button>
+          </div>
+        </div>
+      )}
+      {q.isLoading ? <PageLoader /> : !q.data?.length ? <p className="mt-3 text-sm text-slate-500">{t('tokens.none')}</p> : (
+        <ul className="mt-3 divide-y divide-slate-100">
+          {q.data.map((tok) => (
+            <li key={tok.id} className="flex flex-wrap items-center gap-2 py-2 text-sm">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium">{tok.name}</span>
+                  <code className="font-mono text-xs text-slate-500">{tok.prefix}</code>
+                  <span className={`rounded px-1.5 text-xs ${tok.scope === 'WRITE' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-700'}`}>{t(`tokens.${tok.scope}`)}</span>
+                  {tok.expired && <span className="rounded bg-red-100 px-1.5 text-xs text-red-700">{t('tokens.expired')}</span>}
+                </div>
+                <div className="text-xs text-slate-500">
+                  {t('tokens.expiresAt', { date: fmtDateTime(tok.expiresAt) })} · {tok.lastUsedAt ? t('tokens.lastUsed', { date: fmtDateTime(tok.lastUsedAt) }) : t('tokens.neverUsed')}
+                </div>
+              </div>
+              <button className="btn-ghost text-xs text-red-600" onClick={async () => { if (await confirm(t('tokens.revokeConfirm', { name: tok.name }))) revoke.mutate(tok.id); }}>{t('tokens.revoke')}</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {dialog}
     </section>
   );
 }

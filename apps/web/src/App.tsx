@@ -4,13 +4,14 @@ import { PageLoader } from './components/ui';
 import { useAuth } from './lib/auth';
 import { AccountPage } from './pages/AccountPage';
 import { AuditPage } from './pages/AuditPage';
-import { LoginPage, RegisterPage } from './pages/AuthPages';
+import { ForgotPasswordPage, LoginPage, RegisterPage, ResetPasswordPage, VerifyEmailPage } from './pages/AuthPages';
 import { BoardPage } from './board/BoardPage';
 import { BoardsPage } from './pages/BoardsPage';
 import { InvitePage } from './pages/InvitePage';
 import { MembersPage } from './pages/MembersPage';
 import { NotFound } from './pages/NotFound';
 import { SettingsPage } from './pages/SettingsPage';
+import { WebhooksPage } from './pages/WebhooksPage';
 import { WorkspaceLayout } from './pages/WorkspaceLayout';
 import { WorkspacesPage } from './pages/WorkspacesPage';
 
@@ -37,7 +38,10 @@ export default function App() {
       <Route element={<GuestOnly />}>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
+        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       </Route>
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route path="/verify-email" element={<VerifyEmailPage />} />
       <Route path="/invite/:token" element={<InvitePage />} />
       <Route element={<RequireAuth />}>
         <Route element={<AppLayout />}>
@@ -47,6 +51,7 @@ export default function App() {
             <Route index element={<BoardsPage />} />
             <Route path="members" element={<MembersPage />} />
             <Route path="audit" element={<AuditPage />} />
+            <Route path="webhooks" element={<WebhooksPage />} />
             <Route path="settings" element={<SettingsPage />} />
           </Route>
           <Route path="/b/:boardId" element={<BoardPage />} />
