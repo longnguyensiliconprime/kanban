@@ -1,0 +1,25 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+@utility btn { @apply inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500; }
+@utility btn-primary { @apply btn bg-indigo-600 text-white hover:bg-indigo-700; }
+@utility btn-secondary { @apply btn border border-slate-300 bg-white text-slate-700 hover:bg-slate-50; }
+@utility btn-ghost { @apply btn text-slate-600 hover:bg-slate-100; }
+@utility btn-danger { @apply btn bg-red-600 text-white hover:bg-red-700; }
+@utility input { @apply block w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm shadow-sm placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 disabled:bg-slate-100; }
+@utility label { @apply mb-1 block text-sm font-medium text-slate-700; }
+@utility card { @apply rounded-lg border border-slate-200 bg-white shadow-sm; }
+
+.prose-sm :where(p) { margin: 0.25rem 0; }
+.prose-sm :where(ul) { list-style: disc; padding-left: 1.25rem; }
+.prose-sm :where(ol) { list-style: decimal; padding-left: 1.25rem; }
+.prose-sm :where(a) { color: #4f46e5; text-decoration: underline; }
+.prose-sm :where(code) { background: #f1f5f9; padding: 0 0.25rem; border-radius: 0.25rem; font-size: 0.85em; }
+.prose-sm :where(pre) { background: #f1f5f9; padding: 0.5rem; border-radius: 0.375rem; overflow-x: auto; }
+.prose-sm :where(h1,h2,h3) { font-weight: 600; margin: 0.5rem 0 0.25rem; }
+.prose-sm :where(blockquote) { border-left: 3px solid #cbd5e1; padding-left: 0.5rem; color: #475569; }
+.prose-sm :where(table) { border-collapse: collapse; }
+.prose-sm :where(td,th) { border: 1px solid #e2e8f0; padding: 0.125rem 0.375rem; }
